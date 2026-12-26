@@ -1,0 +1,6 @@
+{
+  "name": "VOXSIGHT",
+  "description": "AI-powered accessible visual assistant for blind and low-vision users to understand surroundings, identify objects, read medicine labels, recognize currency, and shop independently with audio feedback.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
