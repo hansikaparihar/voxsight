@@ -6,6 +6,8 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: '/voxsight/',
+
     plugins: [
       react(),
       tailwindcss(),
