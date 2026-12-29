@@ -1,164 +1,209 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  SpeechRecognitionService,
+  type RecognitionErrorCode,
+} from '../services/SpeechRecognitionService';
+import type { AppLanguage } from '../utils/i18n';
 
-interface SpeechRecognitionResultEventLike {
-  resultIndex: number;
-  results: {
-    length: number;
-    [index: number]: {
-      isFinal: boolean;
-      [index: number]: { transcript: string };
-    };
-  };
-}
-
-interface SpeechRecognitionErrorEventLike {
-  error: string;
-}
-
-interface SpeechRecognitionLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onstart: (() => void) | null;
-  onresult: ((event: SpeechRecognitionResultEventLike) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
-
-function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
-  if (typeof window === 'undefined') return null;
-  const win = window as unknown as Record<string, unknown>;
-  const ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
-  return typeof ctor === 'function' ? (ctor as SpeechRecognitionConstructor) : null;
-}
+export type VoiceListeningState =
+  | 'off'
+  | 'requesting-permission'
+  | 'listening'
+  | 'processing'
+  | 'speaking'
+  | 'unsupported'
+  | 'denied';
 
 export interface UseVoiceRecognitionReturn {
   supported: boolean;
+  supportsContinuous: boolean;
+  isSecureContext: boolean;
   isListening: boolean;
+  continuousMode: boolean;
+  listeningState: VoiceListeningState;
   transcript: string;
   error: string | null;
-  startListening: () => void;
+  errorCode: RecognitionErrorCode;
+  startListening: (customHandler?: (text: string) => void) => Promise<boolean>;
+  enableContinuousListening: () => Promise<boolean>;
+  disableContinuousListening: () => void;
   stopListening: () => void;
+  retryListening: () => Promise<boolean>;
+  setProcessing: (processing: boolean) => void;
   clearError: () => void;
 }
 
 export function useVoiceRecognition(
-  onFinalTranscript: (transcript: string) => void
+  onFinalTranscript: (transcript: string) => void,
+  language: AppLanguage,
+  options?: { isSpeaking?: boolean }
 ): UseVoiceRecognitionReturn {
-  const ctorRef = useRef<SpeechRecognitionConstructor | null>(getSpeechRecognitionCtor());
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const isSpeaking = Boolean(options?.isSpeaking);
+
   const callbackRef = useRef(onFinalTranscript);
+  const overrideHandlerRef = useRef<((text: string) => void) | null>(null);
+  const languageRef = useRef(language);
+  const continuousModeRef = useRef(false);
+  const serviceRef = useRef<SpeechRecognitionService | null>(null);
+
   callbackRef.current = onFinalTranscript;
+  languageRef.current = language;
 
   const [isListening, setIsListening] = useState(false);
+  const [continuousMode, setContinuousMode] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [permissionDenied, setPermissionDenied] = useState(false);
+  const [isRequesting, setIsRequesting] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<RecognitionErrorCode>(null);
+
+  if (!serviceRef.current) {
+    serviceRef.current = new SpeechRecognitionService(language, {
+      onListeningChange: (listening) => {
+        setIsListening(listening);
+        if (!listening && !continuousModeRef.current) {
+          overrideHandlerRef.current = null;
+        }
+      },
+      onInterimTranscript: (text) => {
+        if (text) setTranscript(text);
+      },
+      onFinalTranscript: (rawFinal) => {
+        const handler = overrideHandlerRef.current;
+        if (handler) {
+          overrideHandlerRef.current = null;
+          handler(rawFinal);
+        } else {
+          callbackRef.current(rawFinal);
+        }
+      },
+      onPermissionChange: (state) => {
+        setIsRequesting(state === 'requesting');
+        setPermissionDenied(state === 'denied');
+        if (state === 'granted') {
+          setError(null);
+          setErrorCode(null);
+        }
+      },
+      onError: (code, message) => {
+        setErrorCode(code);
+        setError(message);
+        if (code === 'not-allowed' || code === 'audio-capture' || code === 'unsupported') {
+          continuousModeRef.current = false;
+          setContinuousMode(false);
+        }
+      },
+    });
+  }
+
+  // Keep SpeechRecognition locale synchronized when user switches English <-> Hindi.
+  useEffect(() => {
+    serviceRef.current?.setLanguage(language);
+  }, [language]);
+
+  // Echo prevention: cleanly pause microphone recognition while VOXSIGHT speaks.
+  useEffect(() => {
+    serviceRef.current?.setPausedForSpeech(isSpeaking);
+  }, [isSpeaking]);
+
+  // Release hardware & timers on unmount.
+  useEffect(() => {
+    const service = serviceRef.current;
+    return () => {
+      continuousModeRef.current = false;
+      overrideHandlerRef.current = null;
+      service?.dispose();
+    };
+  }, []);
 
   const stopListening = useCallback(() => {
-    const rec = recognitionRef.current;
-    if (rec) {
-      try {
-        rec.stop();
-      } catch {
-        // Ignore stop errors if already ended.
-      }
-    }
-    setIsListening(false);
+    overrideHandlerRef.current = null;
+    continuousModeRef.current = false;
+    setContinuousMode(false);
+    serviceRef.current?.stop();
   }, []);
 
-  const startListening = useCallback(() => {
+  const disableContinuousListening = useCallback(() => {
+    overrideHandlerRef.current = null;
+    continuousModeRef.current = false;
+    setContinuousMode(false);
+    serviceRef.current?.stop();
+  }, []);
+
+  const enableContinuousListening = useCallback(async (): Promise<boolean> => {
+    const service = serviceRef.current;
+    if (!service) return false;
     setError(null);
-    const Ctor = ctorRef.current;
-    if (!Ctor) {
-      setError(
-        'Voice dictation is not supported in this browser. Type a command or question in the text box instead.'
-      );
-      return;
-    }
+    setErrorCode(null);
+    overrideHandlerRef.current = null;
 
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // Ignore prior session stop failure.
-    }
-
-    const recognition = new Ctor();
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.lang = navigator.language || 'en-US';
-
-    recognition.onstart = () => {
-      setIsListening(true);
-      setTranscript('');
-      setError(null);
-    };
-
-    recognition.onresult = (event) => {
-      let interim = '';
-      let finalText = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        const phrase = result[0]?.transcript ?? '';
-        if (result.isFinal) {
-          finalText += phrase;
-        } else {
-          interim += phrase;
-        }
-      }
-      setTranscript((finalText || interim).trim());
-      if (finalText.trim()) {
-        callbackRef.current(finalText.trim());
-      }
-    };
-
-    recognition.onerror = (event) => {
-      setIsListening(false);
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        setError('Microphone permission was denied. Allow microphone access in your browser settings.');
-      } else if (event.error === 'no-speech') {
-        setError('No speech was detected. Please try speaking again closer to the microphone.');
-      } else if (event.error === 'audio-capture') {
-        setError('No microphone was found on this device.');
-      } else if (event.error !== 'aborted') {
-        setError(`Voice recognition stopped (${event.error}). You can type a command below.`);
-      }
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-
-    recognitionRef.current = recognition;
-
-    try {
-      recognition.start();
-    } catch {
-      setIsListening(false);
-      setError('Could not start microphone listening. Please try again.');
-    }
+    const ok = await service.startContinuous(languageRef.current);
+    continuousModeRef.current = ok;
+    setContinuousMode(ok);
+    return ok;
   }, []);
 
-  useEffect(() => {
-    return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // Ignore cleanup failure.
-      }
-    };
+  const startListening = useCallback(async (customHandler?: (text: string) => void): Promise<boolean> => {
+    const service = serviceRef.current;
+    if (!service) return false;
+    setError(null);
+    setErrorCode(null);
+    overrideHandlerRef.current = customHandler ?? null;
+
+    if (continuousModeRef.current && !customHandler) {
+      return service.startContinuous(languageRef.current);
+    }
+    return service.startOneShot(languageRef.current);
   }, []);
+
+  const retryListening = useCallback(async (): Promise<boolean> => {
+    setPermissionDenied(false);
+    setError(null);
+    setErrorCode(null);
+    if (continuousModeRef.current) {
+      return enableContinuousListening();
+    }
+    return enableContinuousListening();
+  }, [enableContinuousListening]);
+
+  const supported = serviceRef.current.isSupported();
+  const supportsContinuous = serviceRef.current.supportsContinuous();
+  const isSecureContext = serviceRef.current.isSecureContext();
+
+  const listeningState: VoiceListeningState = !supported
+    ? 'unsupported'
+    : permissionDenied
+      ? 'denied'
+      : isRequesting
+        ? 'requesting-permission'
+        : isProcessing
+          ? 'processing'
+          : isSpeaking
+            ? 'speaking'
+            : isListening
+              ? 'listening'
+              : 'off';
 
   return {
-    supported: Boolean(ctorRef.current),
+    supported,
+    supportsContinuous,
+    isSecureContext,
     isListening,
+    continuousMode,
+    listeningState,
     transcript,
     error,
+    errorCode,
     startListening,
+    enableContinuousListening,
+    disableContinuousListening,
     stopListening,
-    clearError: () => setError(null),
+    retryListening,
+    setProcessing: setIsProcessing,
+    clearError: () => {
+      setError(null);
+      setErrorCode(null);
+    },
   };
 }

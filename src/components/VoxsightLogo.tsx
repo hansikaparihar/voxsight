@@ -1,9 +1,21 @@
-export function VoxsightLogo({ compact = false }: { compact?: boolean }) {
+export function VoxsightLogo({
+  compact = false,
+  hideLabelOnMobile = false,
+  nightMode = false,
+}: {
+  compact?: boolean;
+  hideLabelOnMobile?: boolean;
+  nightMode?: boolean;
+}) {
+  const iconSize = compact ? 28 : 32;
   return (
-    <span className="inline-flex items-center gap-3 whitespace-nowrap shrink-0">
+    <span
+      className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0"
+      aria-label={hideLabelOnMobile ? 'VOXSIGHT' : undefined}
+    >
       <svg
-        width={compact ? 28 : 34}
-        height={compact ? 28 : 34}
+        width={iconSize}
+        height={iconSize}
         viewBox="0 0 36 36"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
@@ -15,21 +27,35 @@ export function VoxsightLogo({ compact = false }: { compact?: boolean }) {
           y="1"
           width="34"
           height="34"
-          rx="10"
-          fill="#131B2C"
-          stroke="rgba(167, 139, 250, 0.35)"
-          strokeWidth="1.5"
+          rx="11"
+          fill={nightMode ? '#D4E48E' : '#17161C'}
+          stroke={nightMode ? '#E1EEA7' : '#2D2A37'}
+          strokeWidth="1.25"
         />
-        <circle cx="18" cy="18" r="9.5" stroke="#3B82F6" strokeWidth="1.75" />
-        <circle cx="18" cy="18" r="5" stroke="#22D3EE" strokeWidth="1.75" />
-        <line x1="18" y1="15.2" x2="18" y2="20.8" stroke="#A78BFA" strokeWidth="2" strokeLinecap="round" />
-        <line x1="15.2" y1="16.8" x2="15.2" y2="19.2" stroke="#F1F5F9" strokeWidth="1.5" strokeLinecap="round" />
-        <line x1="20.8" y1="16.8" x2="20.8" y2="19.2" stroke="#F1F5F9" strokeWidth="1.5" strokeLinecap="round" />
+        {/* Clean organic eye / aperture emblem */}
+        <path
+          d="M7.5 18C10.5 12.8 14.1 10.6 18 10.6C21.9 10.6 25.5 12.8 28.5 18C25.5 23.2 21.9 25.4 18 25.4C14.1 25.4 10.5 23.2 7.5 18Z"
+          stroke={nightMode ? '#17161C' : '#F7F5F9'}
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <circle
+          cx="18"
+          cy="18"
+          r="4"
+          fill={nightMode ? '#17161C' : '#D4E48E'}
+        />
+        <circle
+          cx="18"
+          cy="18"
+          r="1.7"
+          fill={nightMode ? '#D4E48E' : '#17161C'}
+        />
       </svg>
       <span
-        className={`font-display font-bold tracking-[0.06em] text-[#F1F5F9] ${
-          compact ? 'text-base' : 'text-lg'
-        }`}
+        className={`font-display font-bold tracking-[0.04em] text-[#17161C] ${
+          compact ? 'text-[15px]' : 'text-[17px]'
+        } ${hideLabelOnMobile ? 'hidden sm:inline' : ''}`}
       >
         VOXSIGHT
       </span>
